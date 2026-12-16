@@ -62,7 +62,7 @@ export function TabBar({ tabs, activeId, actions }: TabBarProps) {
           >
             {/* the VS Code-style accent line on the active tab */}
             {active && <span className="absolute inset-x-0 top-0 h-0.5 bg-primary" />}
-            <span className="flex-1 truncate">{tab.title}</span>
+            <span className="flex-1 truncate">{tab.failure?"! ":tab.saved!==tab.doc?"● ":""}{tab.title}</span>
             <button
               type="button"
               tabIndex={-1}
@@ -95,7 +95,7 @@ export function TabRow(props: TabBarProps) {
     <div className="flex h-9 shrink-0 items-stretch border-b bg-sidebar">
       <TabBar {...props} />
       <div className="flex items-center px-1">
-        <BarButton label="New tab (Ctrl+T)" onClick={props.actions.newNote}>
+        <BarButton label="New note (Ctrl+T)" onClick={props.actions.newNote}>
           <PlusIcon />
         </BarButton>
       </div>

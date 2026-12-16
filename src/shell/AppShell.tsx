@@ -1,5 +1,9 @@
-import { useEffect, useState } from "react";
-import { FilesIcon, ListBulletsIcon } from "@phosphor-icons/react";
+import { useCallback, useEffect, useState } from "react";
+import { FileBrowser } from "@/notes/FileBrowser";
+import { VaultDialog, Welcome } from "@/notes/VaultDialog";
+import { flushNotes, start, preview } from "@/notes/useNotes";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { ListBulletsIcon } from "@phosphor-icons/react";
 import { EditorPage } from "@/pages/EditorPage";
 import { useNotes } from "@/notes/useNotes";
 import type { CursorInfo } from "@/editor/cursorInfo";
@@ -16,7 +20,30 @@ import { PanelContext, usePanelWidths } from "./usePanelWidths";
 const PANELS_KEY = "lanote:panels";
 
 export function AppShell() {
-  const { tabs, active, actions } = useNotes();
+  const { tabs, active, actions, vault, draft, dialog, error } = useNotes();
+  const [discard, setDiscard] = useState<string>();
+  const [filesPage, setFilesPage] = useState(false);
+  useEffect(() => {
+    start();
+    if (preview) return;
+    const unlisten = getCurrentWindow().onCloseRequested(async (event) => {
+      try {
+        await flushNotes();
+      } catch {
+        event.preventDefault();
+      }
+    });
+    window.addEventListener("focus", actions.refresh);
+    const background = () => {
+      if (document.hidden) void flushNotes().catch(() => {});
+    };
+    document.addEventListener("visibilitychange", background);
+    return () => {
+      void unlisten.then((fn) => fn());
+      window.removeEventListener("focus", actions.refresh);
+      document.removeEventListener("visibilitychange", background);
+    };
+  }, [actions]);
   const isDesktop = useIsDesktop();
   const panels = usePanelWidths();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -36,6 +63,11 @@ export function AppShell() {
   useEffect(() => localStorage.setItem(PANELS_KEY, JSON.stringify(docked)), [docked]);
   const [drawer, setDrawer] = useState<Side | null>(null);
 
+  const openFilesSettings = useCallback(() => {
+    setDrawer(null);
+    setFilesPage(true);
+    setSettingsOpen(true);
+  }, []);
   const togglePanel = (side: Side) => {
     if (isDesktop) setDocked((d) => ({ ...d, [side]: !d[side] }));
     else setDrawer((d) => (d === side ? null : side));
@@ -53,15 +85,33 @@ export function AppShell() {
   });
 
   // On mobile, close the drawer after switching notes
-  useEffect(() => setDrawer(null), [active?.id]);
+  useEffect(() => {
+    setDrawer(null);
+    setDiscard(undefined);
+  }, [active?.id]);
 
+  useEffect(() => {
+    if (draft) {
+      if (isDesktop) setDocked((d) => ({ ...d, left: true }));
+      else setDrawer("left");
+    }
+  }, [draft, isDesktop]);
+  useEffect(() => {
+    if (dialog) {
+      setDrawer(null);
+      setSettingsOpen(false);
+    }
+  }, [dialog]);
   // Let the editor handle its own shortcuts first.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return; // the editor already handled it
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key.toLowerCase();
-      if (key === "t" && !e.shiftKey) actions.newNote();
+      if (dialog || settingsOpen || draft) return;
+      if ((key === "t" || key === "n") && !e.shiftKey) actions.newNote();
+      else if (key === "s") actions.save();
+      else if (key === "o" && !preview) actions.patch({ dialog: vault ? "open" : "manage" });
       else if (key === "w" && !e.shiftKey) {
         if (active) actions.close(active.id);
       } else if (key === "tab") actions.cycle(e.shiftKey ? -1 : 1);
@@ -84,22 +134,58 @@ export function AppShell() {
           actions={actions}
           onToggleLeft={() => togglePanel("left")}
           onToggleRight={() => togglePanel("right")}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => {
+            setFilesPage(false);
+            setSettingsOpen(true);
+          }}
         />
         <div className="flex min-h-0 flex-1">
           <SidePanel title="Files" {...panelProps("left")}>
-            <PanelPlaceholder icon={<FilesIcon />}>Your vault's files will show up here.</PanelPlaceholder>
+            <FileBrowser preferences={openFilesSettings} />
           </SidePanel>
 
           {/* The editor column: tabs on top (desktop), then the note */}
           <div className="flex min-w-0 flex-1 flex-col">
             {isDesktop && <TabRow tabs={tabs} activeId={active?.id ?? null} actions={actions} />}
-            <EditorPage
-              note={active}
-              onDocChange={actions.updateDoc}
-              onNewNote={actions.newNote}
-              onCursorChange={setCursor}
-            />
+            {error && !dialog && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-3 border-b p-2 text-xs text-destructive"
+              >
+                <span className="break-all">{error}</span>
+                <button onClick={() => actions.patch({ error: undefined })}>Dismiss</button>
+              </div>
+            )}
+            {active && active.failure && (
+              <div className="flex items-center gap-3 border-b px-3 py-1 text-xs">
+                <span className="mr-auto text-muted-foreground">Save failed</span>
+                <button
+                  onClick={() => {
+                    if (discard === active.id) {
+                      actions.reload(active.path);
+                      setDiscard(undefined);
+                    } else setDiscard(active.id);
+                  }}
+                >
+                  {discard === active.id ? "Discard edits and reload?" : "Reload from disk"}
+                </button>
+                <button onClick={actions.save}>Retry</button>
+              </div>
+            )}
+            {!vault && !preview ? (
+              <Welcome />
+            ) : (
+              <EditorPage
+                key={vault?.id}
+                note={active}
+                onDocChange={(id, doc) => {
+                  setDiscard(undefined);
+                  actions.updateDoc(id, doc);
+                }}
+                onNewNote={actions.newNote}
+                onCursorChange={setCursor}
+              />
+            )}
           </div>
 
           <SidePanel title="Outline" {...panelProps("right")}>
@@ -109,7 +195,16 @@ export function AppShell() {
           </SidePanel>
         </div>
         <StatusBar note={active} cursor={cursor} />
-        <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+        <SettingsDialog
+          key={String(filesPage)}
+          initialPage={filesPage ? "files" : undefined}
+          open={settingsOpen}
+          onOpenChange={(open) => {
+            setSettingsOpen(open);
+            if (!open) setFilesPage(false);
+          }}
+        />
+        {dialog && <VaultDialog key={dialog} />}
       </div>
     </PanelContext.Provider>
   );

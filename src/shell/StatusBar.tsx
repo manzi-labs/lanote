@@ -255,7 +255,7 @@ export function StatusBarPreview() {
         <Bar
           preview
           mode="NORMAL"
-          note={{ id: "preview", title: "Ideas", doc: "# Ideas\nDraft text\n\nMore\nLines" }}
+          note={{ id: "preview", path:"Ideas.md",saved:"", title: "Ideas", doc: "# Ideas\nDraft text\n\nMore\nLines" }}
           cursor={{ line: 2, col: 4, totalLines: 5, selections: 1, selectedChars: 5, selectedLines: 1 }}
           auth={{ state: "signed-out" }}
           transfer={{ direction: "upload", done: 2, total: 3 }}

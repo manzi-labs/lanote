@@ -13,6 +13,7 @@
     "windows": [
       {
         "title": "lanote-app",
+        "dragDropEnabled": false,
         "width": 800,
         "height": 600
       }

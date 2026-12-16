@@ -1,3 +1,5 @@
+import { FilesPage, VaultsPage } from "./VaultPages";
+import { FilesIcon, FolderOpenIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { Tabs } from "@base-ui/react/tabs";
@@ -21,7 +23,13 @@ import { type Settings, resetSettings } from "./settings";
 
 // The pages, in order. Add one here and it appears in both layouts.
 const PAGES = [
-  { id: "general", label: "General", icon: GearSixIcon, Page: GeneralPage, keys: ["defaultEditMode", "openInReading"] },
+  {
+    id: "general",
+    label: "General",
+    icon: GearSixIcon,
+    Page: GeneralPage,
+    keys: ["defaultEditMode", "openInReading"],
+  },
   {
     id: "editor",
     label: "Editor",
@@ -39,11 +47,29 @@ const PAGES = [
     ],
   },
   {
+    id: "files",
+    label: "Files and links",
+    icon: FilesIcon,
+    Page: FilesPage,
+    keys: [],
+  },
+  { id: "vaults", label: "Vaults", icon: FolderOpenIcon, Page: VaultsPage, keys: [] },
+  {
     id: "appearance",
     label: "Appearance",
     icon: PaletteIcon,
     Page: AppearancePage,
-    keys: ["theme", "editorPalette", "uiFont", "uiFontCustom", "uiSize", "editorFont", "editorFontCustom", "fontSize", "lineHeight"],
+    keys: [
+      "theme",
+      "editorPalette",
+      "uiFont",
+      "uiFontCustom",
+      "uiSize",
+      "editorFont",
+      "editorFontCustom",
+      "fontSize",
+      "lineHeight",
+    ],
   },
   {
     id: "status",
@@ -70,14 +96,15 @@ function ResetButton({ keys }: { keys: readonly (keyof Settings)[] }) {
 type PageId = (typeof PAGES)[number]["id"];
 
 type SettingsDialogProps = {
+  initialPage?: PageId;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 };
 
-export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
+export function SettingsDialog({ initialPage, open, onOpenChange }: SettingsDialogProps) {
   const isDesktop = useIsDesktop();
-  const [page, setPage] = useState<PageId>("general");
-  const [mobileShowsPage, setMobileShowsPage] = useState(false); // mobile: list or page?
+  const [page, setPage] = useState<PageId>(initialPage ?? "general");
+  const [mobileShowsPage, setMobileShowsPage] = useState(!!initialPage); // mobile: list or page?
 
   const handleOpenChange = (next: boolean) => {
     if (!next) setMobileShowsPage(false); // mobile reopens on the list
@@ -107,7 +134,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
               onValueChange={(v) => setPage(v as PageId)}
               className="flex min-w-0 flex-1"
             >
-              <div className="flex w-48 shrink-0 flex-col border-r bg-sidebar p-2">
+              <div className="flex w-48 shrink-0 flex-col overflow-auto border-r bg-sidebar p-2">
                 <Dialog.Title className="px-2 py-2 text-xs font-medium text-muted-foreground uppercase">
                   Settings
                 </Dialog.Title>
@@ -125,7 +152,11 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
                 </Tabs.List>
               </div>
               {PAGES.map(({ id, label, Page, keys }) => (
-                <Tabs.Panel key={id} value={id} className="min-w-0 flex-1 overflow-y-auto px-6 py-4 outline-none">
+                <Tabs.Panel
+                  key={id}
+                  value={id}
+                  className="min-w-0 flex-1 overflow-y-auto px-6 py-4 outline-none"
+                >
                   <h2 className="mb-2 text-base font-medium">{label}</h2>
                   <Page />
                   <ResetButton keys={keys} />
@@ -136,7 +167,12 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
             <>
               <header className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
                 {mobileShowsPage && (
-                  <Button variant="ghost" size="icon" aria-label="All settings" onClick={() => setMobileShowsPage(false)}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="All settings"
+                    onClick={() => setMobileShowsPage(false)}
+                  >
                     <CaretLeftIcon />
                   </Button>
                 )}
@@ -173,7 +209,14 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
             </>
           )}
           <Dialog.Close
-            render={<Button variant="ghost" size="icon-sm" aria-label="Close settings" className="absolute top-2 right-2" />}
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Close settings"
+                className="absolute top-2 right-2"
+              />
+            }
           >
             <XIcon />
           </Dialog.Close>

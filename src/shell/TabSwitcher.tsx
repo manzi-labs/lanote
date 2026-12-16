@@ -66,7 +66,7 @@ export function TabSwitcher({ tabs, activeId, actions }: TabSwitcherProps) {
             <Button
               variant="ghost"
               size="icon"
-              aria-label="New tab"
+              aria-label="New note"
               onClick={() => {
                 actions.newNote();
                 setOpen(false);
@@ -89,7 +89,7 @@ export function TabSwitcher({ tabs, activeId, actions }: TabSwitcherProps) {
                       tab.id === activeId && "ring-2 ring-primary",
                     )}
                   >
-                    <span className="truncate border-b py-2 pl-2 pr-8 text-xs font-medium">{tab.title}</span>
+                    <span className="truncate border-b py-2 pl-2 pr-8 text-xs font-medium">{tab.failure?"! ":tab.saved!==tab.doc?"● ":""}{tab.title}</span>
                     <span className="line-clamp-[12] whitespace-pre-wrap p-2 text-[10px] leading-snug text-muted-foreground">
                       {tab.doc}
                     </span>

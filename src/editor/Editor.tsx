@@ -128,10 +128,13 @@ export function Editor({
       });
     }
 
-    const saved = parked.current.get(noteId);
+    const cached = parked.current.get(noteId);
+    const saved = cached?.state.doc.toString() === initialDoc.replace(/\r\n?/g, "\n") ? cached : undefined;
+    parked.current.delete(noteId);
     shownId.current = noteId;
     view.setState(saved?.state ?? createNodeState(initialDoc));
     if (saved) view.dispatch({ effects: saved.scroll });
+    if (!hidden) view.focus();
     // setState fires no update listener, so report the new cursor ourselves
     callbacks.current.onCursorChange(cursorInfo(view.state));
   }, [noteId]);

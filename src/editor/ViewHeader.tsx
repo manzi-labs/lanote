@@ -1,3 +1,4 @@
+import { actions, preview, useNotes } from "@/notes/useNotes";
 import { Fragment } from "react";
 import {
   ArrowLeftIcon,
@@ -52,9 +53,10 @@ function ViewMenuEntry({ item, editMode, reading, onEditModeChange, onToggleRead
   }
 
   const ItemIcon = item.icon;
+  const click = item.id === "rename" ? actions.renameActive :
+    item.id === "copy-path" ? () => actions.copyPath() : undefined;
   return (
-    // TODO: wire up item.id once files/vault exist
-    <DropdownMenuItem variant={item.destructive ? "destructive" : "default"}>
+    <DropdownMenuItem disabled={!click || preview} onClick={click} variant={item.destructive ? "destructive" : "default"}>
       <ItemIcon />
       {item.label}
     </DropdownMenuItem>
@@ -88,6 +90,7 @@ function ViewMenu({ mobile, ...state }: ViewState & { mobile: boolean }) {
 }
 
 export function ViewHeader({ title, ...state }: ViewState & { title: string }) {
+  const { active } = useNotes();
   const ToggleIcon = state.reading ? PencilSimpleIcon : BookOpenIcon;
   const toggleLabel = state.reading
     ? "Switch to editing view (Ctrl+E)"
@@ -104,6 +107,12 @@ export function ViewHeader({ title, ...state }: ViewState & { title: string }) {
       </Button>
 
       <h1 className="min-w-0 flex-1 truncate text-center text-sm font-medium">{title}</h1>
+
+      {active && active.saved !== active.doc && (
+        <Button variant="ghost" size="sm" onClick={actions.save} title="Unsaved changes (Ctrl/Cmd+S)">
+          ● Save
+        </Button>
+      )}
 
       {/* Right, desktop: reading toggle and more-options menu */}
       <div className="hidden items-center md:flex">

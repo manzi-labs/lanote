@@ -35,7 +35,7 @@ export function TopBar({
         </div>
       ) : (
         <div className="flex flex-1 items-center justify-end gap-1">
-          <BarButton label="New tab" onClick={actions.newNote}>
+          <BarButton label="New note" onClick={actions.newNote}>
             <PlusIcon />
           </BarButton>
           <TabSwitcher tabs={tabs} activeId={activeId} actions={actions} />
