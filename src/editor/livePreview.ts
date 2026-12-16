@@ -8,12 +8,11 @@ import {
   WidgetType,
 } from "@codemirror/view";
 import {
-  defaultHighlightStyle,
   HighlightStyle,
   syntaxHighlighting,
   syntaxTree,
 } from "@codemirror/language";
-import { tags, type Tag } from "@lezer/highlight";
+import { tags } from "@lezer/highlight";
 
 // Widgets: task checkboxes and bullets
 
@@ -180,6 +179,7 @@ const livePreviewPlugin = ViewPlugin.fromClass(
 
 // Styling
 
+// Sizes only. Colours come from the palette (see highlight.ts).
 const ownSpecs = [
   { tag: tags.heading1, fontSize: "1.8em", fontWeight: "700" },
   { tag: tags.heading2, fontSize: "1.5em", fontWeight: "700" },
@@ -187,38 +187,22 @@ const ownSpecs = [
   { tag: tags.heading4, fontSize: "1.15em", fontWeight: "700" },
   { tag: tags.heading5, fontSize: "1.05em", fontWeight: "700" },
   { tag: tags.heading6, fontWeight: "700" },
-  { tag: tags.strong, fontWeight: "700" },
-  { tag: tags.emphasis, fontStyle: "italic" },
-  { tag: tags.strikethrough, textDecoration: "line-through" },
-  { tag: tags.link, color: "var(--primary)", textDecoration: "underline" },
-  { tag: tags.monospace, backgroundColor: "var(--muted)", borderRadius: "3px" },
-  { tag: tags.quote, color: "var(--muted-foreground)" },
+  {
+    tag: tags.monospace,
+    backgroundColor: "var(--editor-code-bg, var(--muted))",
+    borderRadius: "3px",
+  },
 ];
 
-// Keep the default colours for everything else (e.g. code inside ``` blocks),
-// minus the rules we replace above.
-const replaced = new Set<Tag>([
-  tags.heading,
-  tags.strong,
-  tags.emphasis,
-  tags.strikethrough,
-  tags.link,
-]);
-const keptDefaults = defaultHighlightStyle.specs.filter(
-  (spec) => ![spec.tag].flat().some((t) => replaced.has(t)),
-);
-
-const livePreviewStyle = syntaxHighlighting(
-  HighlightStyle.define([...ownSpecs, ...keptDefaults]),
-);
+const livePreviewStyle = syntaxHighlighting(HighlightStyle.define(ownSpecs));
 
 const livePreviewTheme = EditorView.baseTheme({
   ".cm-lp-quote": {
-    borderLeft: "3px solid var(--border)",
+    borderLeft: "3px solid var(--editor-border, var(--border))",
     paddingLeft: "0.75em !important",
   },
   ".cm-lp-task": { margin: "0 0.4em 0 0", verticalAlign: "middle" },
-  ".cm-lp-bullet": { color: "var(--muted-foreground)" },
+  ".cm-lp-bullet": { color: "var(--editor-muted, var(--muted-foreground))" },
 });
 
 export const livePreview: Extension = [

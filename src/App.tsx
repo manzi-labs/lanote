@@ -1,8 +1,8 @@
 import "./App.css";
-import { EditorPage } from "./pages/EditorPage";
+import { AppShell } from "./shell/AppShell";
 
 function App() {
-  return <EditorPage />;
+  return <AppShell />;
 }
 
 export default App;

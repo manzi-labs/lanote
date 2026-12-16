@@ -126,7 +126,66 @@
     @apply bg-background text-foreground;
   }
   html {
-    @apply font-mono;
+    /* --ui-font is set from settings by useApplySettings */
+    font-family: var(--ui-font, var(--font-mono));
   }
 }
 
+/* Syntax colours from the editor palette (src/editor/highlight.ts) */
+.syn-comment { color: var(--syn-comment); font-style: italic; }
+.syn-keyword { color: var(--syn-keyword); }
+.syn-string { color: var(--syn-string); }
+.syn-number { color: var(--syn-number); }
+.syn-function { color: var(--syn-function); }
+.syn-variable { color: var(--syn-variable); }
+.syn-type { color: var(--syn-type); }
+.syn-property { color: var(--syn-property); }
+.syn-operator { color: var(--syn-operator); }
+.syn-tag { color: var(--syn-tag); }
+.syn-attribute { color: var(--syn-attribute); }
+.syn-heading { color: var(--syn-heading); font-weight: 700; }
+.syn-link { color: var(--syn-link); text-decoration: underline; }
+.syn-meta { color: var(--syn-meta); }
+.syn-invalid { color: var(--syn-invalid); }
+.syn-strong { font-weight: 700; }
+.syn-emphasis { font-style: italic; }
+.syn-strikethrough { text-decoration: line-through; }
+.syn-quote { color: var(--editor-muted); }
+
+/* Reading view: prose colours from the editor palette */
+.reading-view {
+  background-color: var(--editor-bg, var(--background));
+  color: var(--editor-fg, var(--foreground));
+}
+.reading-view .prose {
+  --tw-prose-body: var(--editor-fg);
+  --tw-prose-headings: var(--syn-heading);
+  --tw-prose-lead: var(--editor-fg);
+  --tw-prose-links: var(--syn-link);
+  --tw-prose-bold: var(--editor-fg);
+  --tw-prose-counters: var(--editor-muted);
+  --tw-prose-bullets: var(--editor-muted);
+  --tw-prose-hr: var(--editor-border);
+  --tw-prose-quotes: var(--editor-muted);
+  --tw-prose-quote-borders: var(--editor-border);
+  --tw-prose-captions: var(--editor-muted);
+  --tw-prose-kbd: var(--editor-fg);
+  --tw-prose-code: var(--editor-fg);
+  --tw-prose-pre-code: var(--editor-fg);
+  --tw-prose-pre-bg: var(--editor-code-bg);
+  --tw-prose-th-borders: var(--editor-border);
+  --tw-prose-td-borders: var(--editor-border);
+}
+.reading-view .prose :not(pre) > code {
+  background-color: var(--editor-code-bg);
+  border-radius: 3px;
+  padding: 0.1em 0.3em;
+}
+/* prose wraps inline code in backticks; the background replaces them */
+.reading-view .prose :not(pre) > code::before,
+.reading-view .prose :not(pre) > code::after {
+  content: none;
+}
+.reading-view .prose pre {
+  border: 1px solid var(--editor-border);
+}
