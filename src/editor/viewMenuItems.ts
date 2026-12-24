@@ -12,7 +12,7 @@ export type ViewMenuItem = {
   id: string;
   label: string;
   icon: Icon;
-  /** "action" (default) = placeholder for now; the others are wired up. */
+  /** "action" (default) = a plain click, see itemActions in ViewHeader; the others have their own state. */
   kind?: "action" | "source-mode" | "reading-view";
   /** Desktop has a header button for this, so only the mobile menu lists it. */
   mobileOnly?: boolean;

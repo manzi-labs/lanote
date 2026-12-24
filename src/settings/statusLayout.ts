@@ -4,7 +4,7 @@ export type Section = (typeof sections)[number];
 export const widgets = {
   vimLine: "Neovim status line",
   vimMode: "Vim mode badge",
-  connection: "Connection status",
+  connection: "Devices",
   transfer: "Transfer progress",
   cursor: "Cursor position",
   selection: "Selection information",

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { actions, useNotes, type Vault } from "./useNotes";
 import { basename } from "./files";
 import { pickVault } from "./FileBrowser";
+import { RemoteVaults } from "@/settings/DevicesPage";
 
 export function Welcome() {
   const { registry, ready } = useNotes();
@@ -226,6 +227,7 @@ export function VaultDialog() {
                   </div>
                 );
               })}
+              <RemoteVaults />
               <div className="flex flex-wrap gap-2">
                 <Button onClick={() => actions.patch({ dialog: "create" })}>Create vault</Button>
                 {!r.mobile && (

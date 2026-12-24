@@ -14,6 +14,8 @@ import { formatKeymap } from "./commands";
 import { type EditorSettings, settingsExtensions } from "./editorSettings";
 import { lanoteSetup } from "./setup";
 import { vimExtension } from "./vimMode";
+import type { LiveNote } from "@/sync/liveNote";
+import { anchorSelection, collab } from "./collab";
 import { type CursorInfo, cursorInfo } from "./cursorInfo";
 import { lanoteTheme } from "./theme";
 import { type EditMode, modeExtensions } from "./viewMode";
@@ -22,27 +24,34 @@ const modeCompartment = new Compartment();
 const settingsCompartment = new Compartment();
 const vimCompartment = new Compartment();
 
-type Parked = { state: EditorState; scroll: StateEffect<unknown> };
+type Parked = {
+  state: EditorState;
+  scroll: StateEffect<unknown>;
+  live?: LiveNote;
+  selection?: ReturnType<typeof anchorSelection>;
+};
 
 type EditorProps = {
   noteId: string | null;
-  initialDoc: string;
+  /** The document to edit. Changes with noteId. */
+  live?: LiveNote;
   editMode: EditMode;
   hidden: boolean;
+  /** Focus the editor when a note is shown. Off on mobile, where that wouldn't open the keyboard. */
+  autoFocus: boolean;
   onReady: (view: EditorView | null) => void;
   onFocusChange: (focused: boolean) => void;
-  onDocChange: (noteId: string, doc: string) => void;
   onCursorChange: (cursor: CursorInfo) => void;
 };
 
 export function Editor({
   noteId,
-  initialDoc,
+  live,
   editMode,
   hidden,
+  autoFocus,
   onReady,
   onFocusChange,
-  onDocChange,
   onCursorChange,
 }: EditorProps) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -64,19 +73,22 @@ export function Editor({
   );
   const vimOn = s.vim;
   const shownId = useRef<string | null>(null);
+  const shownLive = useRef<LiveNote | undefined>(undefined);
 
-  const callbacks = useRef({ onFocusChange, onDocChange, onCursorChange });
+  const callbacks = useRef({ onFocusChange, onCursorChange });
   useLayoutEffect(() => {
-    callbacks.current = { onFocusChange, onDocChange, onCursorChange };
+    callbacks.current = { onFocusChange, onCursorChange };
   });
 
-  const createNodeState = (doc: string) =>
+  const createNodeState = (live?: LiveNote, selection?: { anchor: number; head: number }) =>
     EditorState.create({
-      doc,
+      doc: live?.value ?? "",
+      selection,
       extensions: [
         // First, so Vim sees keys before every other keymap
         vimCompartment.of(vimOn ? vimExtension : []),
         Prec.high(keymap.of(formatKeymap)),
+        live ? collab(live) : [],
         lanoteSetup,
         lanoteTheme,
         markdown({ base: markdownLanguage, codeLanguages: languages }),
@@ -85,13 +97,6 @@ export function Editor({
         EditorView.updateListener.of((update) => {
           if (update.focusChanged)
             callbacks.current.onFocusChange(update.view.hasFocus);
-          if (update.docChanged && shownId.current) {
-            // Save / Sync
-            callbacks.current.onDocChange(
-              shownId.current,
-              update.state.doc.toString(),
-            );
-          }
           if (update.selectionSet || update.docChanged) {
             callbacks.current.onCursorChange(cursorInfo(update.state));
           }
@@ -103,9 +108,10 @@ export function Editor({
   useEffect(() => {
     const view = new EditorView({
       parent: hostRef.current!,
-      state: createNodeState(initialDoc),
+      state: createNodeState(live),
     });
     shownId.current = noteId;
+    shownLive.current = live;
     viewRef.current = view;
     callbacks.current.onCursorChange(cursorInfo(view.state));
     onReady(view);
@@ -125,16 +131,23 @@ export function Editor({
       parked.current.set(shownId.current, {
         state: view.state,
         scroll: view.scrollSnapshot(),
+        live: shownLive.current,
+        selection:
+          shownLive.current && anchorSelection(shownLive.current, view.state.selection.main),
       });
     }
 
     const cached = parked.current.get(noteId);
-    const saved = cached?.state.doc.toString() === initialDoc.replace(/\r\n?/g, "\n") ? cached : undefined;
+    // Reuse the parked state (folds, Vim marks) unless the note changed meanwhile:
+    // the binding expects the editor and the document to start out identical.
+    const same = cached?.live === live;
+    const saved = same && cached?.state.doc.toString() === live?.value ? cached : undefined;
     parked.current.delete(noteId);
     shownId.current = noteId;
-    view.setState(saved?.state ?? createNodeState(initialDoc));
+    shownLive.current = live;
+    view.setState(saved?.state ?? createNodeState(live, same ? cached?.selection?.() : undefined));
     if (saved) view.dispatch({ effects: saved.scroll });
-    if (!hidden) view.focus();
+    if (!hidden && autoFocus) view.focus();
     // setState fires no update listener, so report the new cursor ourselves
     callbacks.current.onCursorChange(cursorInfo(view.state));
   }, [noteId]);
@@ -167,7 +180,7 @@ export function Editor({
     const view = viewRef.current;
     if (view && wasHidden.current && !hidden) {
       view.requestMeasure();
-      view.focus();
+      if (autoFocus) view.focus();
     }
     wasHidden.current = hidden;
   }, [hidden]);

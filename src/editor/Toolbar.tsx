@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useRef } from "react";
 import type { EditorView } from "@codemirror/view";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
@@ -41,14 +41,12 @@ function ToolbarButton({ item, view }: { item: ToolbarItem; view: EditorView | n
 
 type ToolbarProps = {
   view: EditorView | null;
-  /** true while the editor has focus (and we're not in reading view) */
-  active: boolean;
+  visible: boolean;
+  onMenuOpenChange: (open: boolean) => void;
 };
 
-export function Toolbar({ view, active }: ToolbarProps) {
+export function Toolbar({ view, visible, onMenuOpenChange }: ToolbarProps) {
   const capsuleRef = useRef<HTMLDivElement>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const visible = active || menuOpen;
 
   useGSAP(
     () => {
@@ -74,7 +72,7 @@ export function Toolbar({ view, active }: ToolbarProps) {
         aria-label="Formatting"
         className="pointer-events-auto invisible flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full border bg-popover/90 px-2 py-1 opacity-0 shadow-lg backdrop-blur"
       >
-        <HeadingMenu view={view} onOpenChange={setMenuOpen} />
+        <HeadingMenu view={view} onOpenChange={onMenuOpenChange} />
         {toolbarGroups.map((group, gi) => (
           <Fragment key={gi}>
             <Separator orientation="vertical" className="mx-1 h-5 self-center" />

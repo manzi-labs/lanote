@@ -8,50 +8,65 @@ import { cn } from "@/lib/utils";
 import type { Note } from "@/notes/useNotes";
 import { useSettings } from "@/settings/settings";
 import { groupWidgets, columnTracks, sections, type Segment, type Widget } from "@/settings/statusLayout";
-import { type AuthStatus, type SyncStatus, type Transfer, useSyncStatus } from "@/sync/syncStatus";
+import {
+  countDevices,
+  deviceSummary,
+  type DeviceStatus,
+  type SyncState,
+  type SyncStatus,
+  type Transfer,
+  useSyncStatus,
+} from "@/sync/syncStatus";
 import { useStatusColumns } from "./usePanelWidths";
 
-const AUTH_LOOK: Record<AuthStatus["state"], { dot: string; label: (a: AuthStatus) => string }> = {
-  "signed-in": { dot: "bg-emerald-500", label: (a) => (a.state === "signed-in" ? a.user : "") },
-  connecting: { dot: "bg-amber-500 animate-pulse", label: () => "Connecting…" },
-  offline: { dot: "bg-muted-foreground", label: () => "Offline" },
-  "signed-out": { dot: "border border-muted-foreground", label: () => "Not signed in" },
-  error: { dot: "bg-destructive", label: () => "Sync error" },
+const STATE_LABELS: Record<SyncState, string> = {
+  synced: "synced",
+  syncing: "syncing",
+  unshared: "online, no shared vault",
+  offline: "offline",
 };
 
-function authDetail(auth: AuthStatus) {
-  switch (auth.state) {
-    case "signed-in":
-      return `Signed in as ${auth.user}. Sync is on.`;
-    case "connecting":
-      return "Connecting to the sync server…";
-    case "offline":
-      return `Signed in as ${auth.user}, but the server can't be reached. Changes will sync when you're back online.`;
-    case "signed-out":
-      return "Not signed in. Notes are only stored on this device.";
-    case "error":
-      return auth.message;
-  }
+function dotColour(devices: DeviceStatus[], error: string | null) {
+  if (error) return "bg-destructive";
+  if (!devices.length) return "border border-muted-foreground";
+  if (devices.some((d) => d.state === "syncing")) return "bg-amber-500";
+  return devices.some((d) => d.state === "synced") ? "bg-emerald-500" : "bg-muted-foreground";
 }
 
-function ConnectionStatus({ auth }: { auth: AuthStatus }) {
-  const look = AUTH_LOOK[auth.state];
+function DevicesStatus({ devices, error }: Pick<SyncStatus, "devices" | "error">) {
+  const summary = error ? "Sync error" : deviceSummary(devices);
+  const { total, online } = countDevices(devices);
+  const details = error
+    ? [error]
+    : total
+      ? devices.map((d) => `${d.name}: ${STATE_LABELS[d.state]}`)
+      : ["Notes are only stored on this device. Pair another in Settings, under Devices."];
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <button
             type="button"
-            aria-label={authDetail(auth)}
-            className="flex h-full min-w-0 items-center gap-1.5 px-2 hover:bg-muted"
+            aria-label={[summary, ...details].join(". ")}
+            className="flex h-full min-w-0 items-center gap-1.5 px-2 tabular-nums hover:bg-muted"
           />
         }
       >
-        <span className={cn("size-2 shrink-0 rounded-full", look.dot)} />
-        {/* Narrow columns show just the dot. The tooltip keeps the full status. */}
-        <span className="hidden max-w-40 truncate @min-[9rem]:inline">{look.label(auth)}</span>
+        <span className={cn("size-2 shrink-0 rounded-full", dotColour(devices, error))} />
+        <span className="hidden truncate @min-[15rem]:inline">{summary}</span>
+        {!error && total > 0 && (
+          <span className="@min-[15rem]:hidden">
+            {online}/{total}
+          </span>
+        )}
       </TooltipTrigger>
-      <TooltipContent side="top">{authDetail(auth)}</TooltipContent>
+      <TooltipContent side="top">
+        <div>
+          {details.map((line, i) => (
+            <p key={i}>{line}</p>
+          ))}
+        </div>
+      </TooltipContent>
     </Tooltip>
   );
 }
@@ -164,12 +179,12 @@ function VimLine({
 type EditorStatus = { cursor: CursorInfo | null; note: Note | null | undefined };
 type BarProps = EditorStatus & SyncStatus & { mode: VimMode | null; preview?: boolean };
 
-function Bar({ cursor, note, auth, transfer, mode, preview }: BarProps) {
+function Bar({ cursor, note, devices, error, transfer, mode, preview }: BarProps) {
   const { vimStatusLineSegments, widgetFloats } = useSettings();
   const { layout: statusBarLayout, tracks } = useStatusColumns();
   const selection = cursor && selectionText(cursor);
   const content: Record<Widget, ReactNode> = {
-    connection: <ConnectionStatus auth={auth} />,
+    connection: <DevicesStatus devices={devices} error={error} />,
     transfer: transfer && <TransferProgress transfer={transfer} />,
     vimMode: mode && cursor && <VimModeBadge mode={mode} />,
     vimLine: mode && cursor && note && vimStatusLineSegments.some((s) => s.enabled) && (
@@ -257,7 +272,11 @@ export function StatusBarPreview() {
           mode="NORMAL"
           note={{ id: "preview", path:"Ideas.md",saved:"", title: "Ideas", doc: "# Ideas\nDraft text\n\nMore\nLines" }}
           cursor={{ line: 2, col: 4, totalLines: 5, selections: 1, selectedChars: 5, selectedLines: 1 }}
-          auth={{ state: "signed-out" }}
+          devices={[
+            { name: "Laptop", state: "synced" },
+            { name: "Phone", state: "offline" },
+          ]}
+          error={null}
           transfer={{ direction: "upload", done: 2, total: 3 }}
         />
       </div>

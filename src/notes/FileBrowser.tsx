@@ -97,6 +97,7 @@ function FileMenu({ entry, children, mobile }: { entry?: Entry; children?: React
       ["Copy relative path", () => actions.copyPath(path, true)],
       ["Copy absolute path", () => actions.copyPath(path)],
     );
+  if (entry) items.push(["Move to trash", () => actions.remove(path)]);
   if (!mobile) items.push(["Reveal in file manager", () => actions.reveal(path)]);
   if (!entry || entry.folder) items.push(["Refresh", actions.refresh]);
   return (

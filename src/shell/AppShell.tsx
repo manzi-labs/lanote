@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { FileBrowser } from "@/notes/FileBrowser";
 import { VaultDialog, Welcome } from "@/notes/VaultDialog";
 import { flushNotes, start, preview } from "@/notes/useNotes";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ListBulletsIcon } from "@phosphor-icons/react";
 import { EditorPage } from "@/pages/EditorPage";
@@ -33,6 +34,7 @@ export function AppShell() {
         event.preventDefault();
       }
     });
+    const unwatch = listen<string>("vault-changed", actions.refresh);
     window.addEventListener("focus", actions.refresh);
     const background = () => {
       if (document.hidden) void flushNotes().catch(() => {});
@@ -40,6 +42,7 @@ export function AppShell() {
     document.addEventListener("visibilitychange", background);
     return () => {
       void unlisten.then((fn) => fn());
+      void unwatch.then((fn) => fn());
       window.removeEventListener("focus", actions.refresh);
       document.removeEventListener("visibilitychange", background);
     };
@@ -68,10 +71,17 @@ export function AppShell() {
     setFilesPage(true);
     setSettingsOpen(true);
   }, []);
+  const openSettings = () => {
+    setFilesPage(false);
+    setSettingsOpen(true);
+  };
   const togglePanel = (side: Side) => {
     if (isDesktop) setDocked((d) => ({ ...d, [side]: !d[side] }));
     else setDrawer((d) => (d === side ? null : side));
   };
+
+  // Typing again takes back "Discard edits and reload?"
+  useEffect(() => setDiscard(undefined), [active?.doc]);
 
   const panelProps = (side: Side) => ({
     ...panels.controls(side),
@@ -124,21 +134,19 @@ export function AppShell() {
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
+  const welcome = !vault && !preview;
+
   return (
     <PanelContext.Provider value={isDesktop ? panels.dimensions : null}>
       <div className="flex h-screen flex-col bg-background text-foreground">
-        <TopBar
-          isDesktop={isDesktop}
-          tabs={tabs}
-          activeId={active?.id ?? null}
-          actions={actions}
-          onToggleLeft={() => togglePanel("left")}
-          onToggleRight={() => togglePanel("right")}
-          onOpenSettings={() => {
-            setFilesPage(false);
-            setSettingsOpen(true);
-          }}
-        />
+        {(isDesktop || welcome) && (
+          <TopBar
+            isDesktop={isDesktop}
+            onToggleLeft={() => togglePanel("left")}
+            onToggleRight={() => togglePanel("right")}
+            onOpenSettings={openSettings}
+          />
+        )}
         <div className="flex min-h-0 flex-1">
           <SidePanel title="Files" {...panelProps("left")}>
             <FileBrowser preferences={openFilesSettings} />
@@ -172,18 +180,23 @@ export function AppShell() {
                 <button onClick={actions.save}>Retry</button>
               </div>
             )}
-            {!vault && !preview ? (
+            {welcome ? (
               <Welcome />
             ) : (
               <EditorPage
                 key={vault?.id}
                 note={active}
-                onDocChange={(id, doc) => {
-                  setDiscard(undefined);
-                  actions.updateDoc(id, doc);
-                }}
                 onNewNote={actions.newNote}
                 onCursorChange={setCursor}
+                mobile={
+                  isDesktop
+                    ? undefined
+                    : {
+                        onOpenFiles: () => togglePanel("left"),
+                        onOpenOutline: () => togglePanel("right"),
+                        onOpenSettings: openSettings,
+                      }
+                }
               />
             )}
           </div>

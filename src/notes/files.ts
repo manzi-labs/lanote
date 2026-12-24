@@ -77,3 +77,11 @@ export function compareEntries(s: FileSettings) {
     );
   };
 }
+/** Notes whose path has every word of the query: matching names first, then the most recent. */
+export function searchNotes(entries: Entry[], query: string, hidden = false) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const has = (text: string) => words.every((w) => text.toLowerCase().includes(w));
+  return entries
+    .filter((e) => !e.folder && (hidden || !/(^|\/)\./.test(e.path)) && has(e.path.replace(/\.md$/i, "")))
+    .sort((a, b) => Number(has(stem(b.path))) - Number(has(stem(a.path))) || b.modified - a.modified);
+}

@@ -5,7 +5,8 @@ import {
   type ChangeSpec,
 } from "@codemirror/state";
 import type { EditorView, Command, KeyBinding } from "@codemirror/view";
-import { undo, redo, indentMore, indentLess } from "@codemirror/commands";
+import { indentMore, indentLess } from "@codemirror/commands";
+import { undo, redo } from "./collab";
 
 // Inline wrapping: **bold**, *italic*, ~~strike~~, ==highlight==, `code`, [[wikilink]]
 

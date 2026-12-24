@@ -2,9 +2,7 @@ import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { isTauri } from "@tauri-apps/api/core";
 import { appDataDir } from "@tauri-apps/api/path";
-import { Button } from "@/components/ui/button";
 import type { EditMode } from "@/editor/viewMode";
-import { useSyncStatus } from "@/sync/syncStatus";
 import { Segmented, SettingRow, SettingSection, SettingSelect, SettingSwitch, SettingText } from "./controls";
 import { FONT_PRESETS, type FontPreset } from "./fonts";
 import { PalettePicker } from "./PalettePicker";
@@ -142,10 +140,10 @@ export function AppearancePage() {
   const s = useSettings();
   return (
     <>
-      <SettingSection title="App theme">
+      <SettingSection title="Theme">
         <SettingRow
-          label="Theme"
-          description='Bars, panels and dialogs. "System" follows your operating system. Also picks the light or dark editor colours.'
+          label="Mode"
+          description='"System" follows your operating system.'
         >
           {(id) => (
             <Segmented<Theme>
@@ -160,9 +158,6 @@ export function AppearancePage() {
             />
           )}
         </SettingRow>
-      </SettingSection>
-
-      <SettingSection title="Editor colours">
         <PalettePicker />
       </SettingSection>
 
@@ -211,27 +206,6 @@ export function AppearancePage() {
           )}
         </SettingRow>
       </SettingSection>
-    </>
-  );
-}
-
-export function AccountPage() {
-  const { auth } = useSyncStatus();
-  const signedIn = auth.state === "signed-in" || auth.state === "offline";
-  return (
-    <>
-      <SettingRow
-        label={signedIn ? `Signed in as ${auth.user}` : "Not signed in"}
-        description={signedIn ? "Your notes sync to your account." : "Sign in to sync your notes between devices."}
-      >
-        {() => (
-          // Placeholder until the sync backend exists
-          <Button variant="outline" disabled>
-            {signedIn ? "Sign out" : "Sign in"}
-          </Button>
-        )}
-      </SettingRow>
-      <p className="pt-3 text-xs text-muted-foreground">Signing in arrives with the sync backend.</p>
     </>
   );
 }

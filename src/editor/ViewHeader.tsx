@@ -1,12 +1,15 @@
 import { actions, preview, useNotes } from "@/notes/useNotes";
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
   BookOpenIcon,
   DotsThreeVerticalIcon,
+  GearSixIcon,
+  ListBulletsIcon,
   ListIcon,
   PencilSimpleIcon,
+  SidebarSimpleIcon,
 } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,6 +29,19 @@ type ViewState = {
   reading: boolean;
   onEditModeChange: (mode: EditMode) => void;
   onToggleReading: () => void;
+};
+
+/** What the mobile header opens, since there's no top bar there. */
+export type MobileNav = {
+  onOpenFiles: () => void;
+  onOpenOutline: () => void;
+  onOpenSettings: () => void;
+};
+
+/** Menu items that do something so far. The rest are placeholders. */
+const itemActions: Record<string, () => void> = {
+  rename: actions.renameActive,
+  "copy-path": () => actions.copyPath(),
 };
 
 function ViewMenuEntry({ item, editMode, reading, onEditModeChange, onToggleReading }: ViewState & { item: ViewMenuItem }) {
@@ -53,8 +69,7 @@ function ViewMenuEntry({ item, editMode, reading, onEditModeChange, onToggleRead
   }
 
   const ItemIcon = item.icon;
-  const click = item.id === "rename" ? actions.renameActive :
-    item.id === "copy-path" ? () => actions.copyPath() : undefined;
+  const click = itemActions[item.id];
   return (
     <DropdownMenuItem disabled={!click || preview} onClick={click} variant={item.destructive ? "destructive" : "default"}>
       <ItemIcon />
@@ -63,34 +78,86 @@ function ViewMenuEntry({ item, editMode, reading, onEditModeChange, onToggleRead
   );
 }
 
-function ViewMenu({ mobile, ...state }: ViewState & { mobile: boolean }) {
-  const TriggerIcon = mobile ? ListIcon : DotsThreeVerticalIcon;
-  const label = mobile ? "Menu" : "More options";
-  const groups = viewMenuGroups
-    .map((group) => group.filter((item) => mobile || !item.mobileOnly))
-    .filter((group) => group.length > 0);
+function ViewMenuGroups({ groups, ...state }: ViewState & { groups: ViewMenuItem[][] }) {
+  return groups.map((group, gi) => (
+    <Fragment key={gi}>
+      {gi > 0 && <DropdownMenuSeparator />}
+      {group.map((item) => (
+        <ViewMenuEntry key={item.id} item={item} {...state} />
+      ))}
+    </Fragment>
+  ));
+}
 
+const desktopGroups = viewMenuGroups.map((group) => group.filter((item) => !item.mobileOnly));
+// Mobile leaves the placeholders out
+const mobileGroups = viewMenuGroups
+  .map((group) => group.filter((item) => item.kind || itemActions[item.id]))
+  .filter((group) => group.length > 0);
+
+function ViewMenu(state: ViewState) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={label} />}>
-        <TriggerIcon />
+      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More options" />}>
+        <DotsThreeVerticalIcon />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
-        {groups.map((group, gi) => (
-          <Fragment key={gi}>
-            {gi > 0 && <DropdownMenuSeparator />}
-            {group.map((item) => (
-              <ViewMenuEntry key={item.id} item={item} {...state} />
-            ))}
-          </Fragment>
-        ))}
+        <ViewMenuGroups groups={desktopGroups} {...state} />
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-export function ViewHeader({ title, ...state }: ViewState & { title: string }) {
+function SaveButton() {
   const { active } = useNotes();
+  if (!active || active.saved === active.doc) return null;
+  return (
+    <Button variant="ghost" size="sm" onClick={actions.save} title="Unsaved changes (Ctrl/Cmd+S)">
+      ● Save
+    </Button>
+  );
+}
+
+/** Mobile: the only bar. One menu holds the note's options and the app's. */
+export function MobileHeader({ title, nav, children }: { title?: string; nav: MobileNav; children?: ReactNode }) {
+  return (
+    <header className="flex h-11 shrink-0 items-center gap-1 border-b px-1">
+      <Button variant="ghost" size="icon-lg" aria-label="Files" onClick={nav.onOpenFiles}>
+        <SidebarSimpleIcon />
+      </Button>
+      <h1 className="min-w-0 flex-1 truncate text-center text-sm font-medium">{title}</h1>
+      <SaveButton />
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-lg" aria-label="Menu" />}>
+          <ListIcon />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-56">
+          {children}
+          <DropdownMenuItem onClick={nav.onOpenOutline}>
+            <ListBulletsIcon />
+            Outline
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={nav.onOpenSettings}>
+            <GearSixIcon />
+            Settings
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </header>
+  );
+}
+
+/** The note's part of the mobile menu. */
+export function MobileViewItems(state: ViewState) {
+  return (
+    <>
+      <ViewMenuGroups groups={mobileGroups} {...state} />
+      <DropdownMenuSeparator />
+    </>
+  );
+}
+
+export function ViewHeader({ title, ...state }: ViewState & { title: string }) {
   const ToggleIcon = state.reading ? PencilSimpleIcon : BookOpenIcon;
   const toggleLabel = state.reading
     ? "Switch to editing view (Ctrl+E)"
@@ -98,24 +165,20 @@ export function ViewHeader({ title, ...state }: ViewState & { title: string }) {
 
   return (
     <header className="flex h-10 shrink-0 items-center gap-1 border-b px-2">
-      {/* Left: back/forward on desktop, back only on mobile (placeholders) */}
+      {/* Left: back/forward (placeholders) */}
       <Button variant="ghost" size="icon-sm" disabled aria-label="Navigate back">
         <ArrowLeftIcon />
       </Button>
-      <Button variant="ghost" size="icon-sm" disabled aria-label="Navigate forward" className="hidden md:inline-flex">
+      <Button variant="ghost" size="icon-sm" disabled aria-label="Navigate forward">
         <ArrowRightIcon />
       </Button>
 
       <h1 className="min-w-0 flex-1 truncate text-center text-sm font-medium">{title}</h1>
 
-      {active && active.saved !== active.doc && (
-        <Button variant="ghost" size="sm" onClick={actions.save} title="Unsaved changes (Ctrl/Cmd+S)">
-          ● Save
-        </Button>
-      )}
+      <SaveButton />
 
-      {/* Right, desktop: reading toggle and more-options menu */}
-      <div className="hidden items-center md:flex">
+      {/* Right: reading toggle and more-options menu */}
+      <div className="flex items-center">
         <Tooltip>
           <TooltipTrigger
             render={
@@ -126,12 +189,7 @@ export function ViewHeader({ title, ...state }: ViewState & { title: string }) {
           </TooltipTrigger>
           <TooltipContent side="bottom">{toggleLabel}</TooltipContent>
         </Tooltip>
-        <ViewMenu mobile={false} {...state} />
-      </div>
-
-      {/* Right, mobile: hamburger with everything */}
-      <div className="md:hidden">
-        <ViewMenu mobile {...state} />
+        <ViewMenu {...state} />
       </div>
     </header>
   );

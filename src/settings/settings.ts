@@ -38,7 +38,7 @@ export type Settings = {
   vim: boolean;
   // Appearance
   theme: Theme; // also picks the palette's light or dark variant
-  editorPalette: PaletteId;
+  editorPalette: PaletteId; // colours the whole app; named before it did
   uiFont: FontPreset;
   uiFontCustom: string;
   uiSize: number; // px, the root font size: scales the whole interface

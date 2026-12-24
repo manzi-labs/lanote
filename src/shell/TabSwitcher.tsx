@@ -44,7 +44,14 @@ export function TabSwitcher({ tabs, activeId, actions }: TabSwitcherProps) {
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger
-        render={<Button variant="ghost" size="icon-sm" aria-label={`Show ${tabs.length} open tabs`} />}
+        render={
+          <Button
+            variant="ghost"
+            size="icon-lg"
+            className="rounded-full"
+            aria-label={`Show ${tabs.length} open tabs`}
+          />
+        }
       >
         <span className="grid size-[18px] place-items-center rounded-[3px] border-[1.5px] border-current text-[10px] font-semibold leading-none">
           {tabs.length > 99 ? ":D" : tabs.length}

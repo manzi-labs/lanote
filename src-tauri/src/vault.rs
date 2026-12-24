@@ -1,3 +1,4 @@
+use base64::{Engine, prelude::BASE64_STANDARD as BASE64};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -62,6 +63,18 @@ pub enum Request {
         id: Uuid,
         action: Action,
     },
+    /// A folder for a vault that lives on another device, with the same ID.
+    Join {
+        id: Uuid,
+        name: String,
+    },
+    /// Yjs data for a vault, kept outside it so copying the folder doesn't copy
+    /// its sync history. Without `data`, reads.
+    State {
+        id: Uuid,
+        key: String,
+        data: Option<String>,
+    },
 }
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -96,6 +109,18 @@ pub enum Action {
         settings: Value,
     },
     Reveal {
+        path: String,
+    },
+    /// The next three apply another device's changes.
+    Place {
+        path: String,
+        content: String,
+    },
+    Relocate {
+        from: String,
+        to: String,
+    },
+    Trash {
         path: String,
     },
 }
@@ -192,6 +217,10 @@ fn replace(path: &Path, bytes: &[u8], previous: Option<&str>) -> Result<()> {
     }
     result
 }
+/// Create the folders above `path`, which `resolve` has already checked.
+fn make_parents(path: &Path) -> Result<()> {
+    path.parent().map_or(Ok(()), fs::create_dir_all)
+}
 fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
     replace(path, &serde_json::to_vec_pretty(value)?, None)
 }
@@ -250,6 +279,45 @@ fn scan(root: &Path, prefix: &str, entries: &mut Vec<Value>) -> Result<()> {
     Ok(())
 }
 
+fn create(target: &Path, content: &str) -> Result<()> {
+    let mut output = fs::File::create_new(target)?;
+    if let Err(error) = output
+        .write_all(content.as_bytes())
+        .and_then(|_| output.sync_all())
+    {
+        drop(output);
+        let _ = fs::remove_file(target);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn state(data: &Path, id: Uuid, key: &str, value: Option<String>) -> Result<Value> {
+    // The key becomes a file name: allow only "index" and note IDs.
+    let name = if key == "index" {
+        key.to_owned()
+    } else {
+        Uuid::parse_str(key)
+            .map_err(|_| invalid("Unknown sync key."))?
+            .to_string()
+    };
+    let dir = data.join("sync").join(id.to_string());
+    let path = dir.join(name + ".bin");
+    match value {
+        Some(text) => {
+            let bytes = BASE64.decode(text).map_err(io::Error::other)?;
+            fs::create_dir_all(&dir)?;
+            replace(&path, &bytes, None)?;
+            Ok(Value::Null)
+        }
+        None => match fs::read(&path) {
+            Ok(bytes) => Ok(Value::String(BASE64.encode(bytes))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Value::Null),
+            Err(e) => Err(e),
+        },
+    }
+}
+
 fn files(root: &Path, action: Action) -> Result<Value> {
     let config = root.join(".lanote/settings.json");
     match action {
@@ -280,17 +348,46 @@ fn files(root: &Path, action: Action) -> Result<Value> {
                 fs::File::create_new(note(root, &path)?)?;
             }
         }
-        Action::Import { path, content } => {
+        Action::Import { path, content } => create(&note(root, &path)?, &content)?,
+        Action::Place { path, content } => {
             let target = note(root, &path)?;
-            let mut output = fs::File::create_new(&target)?;
-            if let Err(error) = output
-                .write_all(content.as_bytes())
-                .and_then(|_| output.sync_all())
-            {
-                drop(output);
-                let _ = fs::remove_file(target);
-                return Err(error);
+            make_parents(&target)?;
+            create(&target, &content)?;
+        }
+        Action::Relocate { from, to } => {
+            let source = note(root, &from)?;
+            let target = note(root, &to)?;
+            if !source.is_file() {
+                return Err(invalid("Expected a Markdown file."));
             }
+            make_parents(&target)?;
+            rename(&source, &target)?;
+            // Drop folders this emptied. remove_dir refuses any that still hold something.
+            for dir in source.ancestors().skip(1).take_while(|d| *d != root) {
+                if fs::remove_dir(dir).is_err() {
+                    break;
+                }
+            }
+        }
+        Action::Trash { path } => {
+            let source = resolve(root, &path)?;
+            if path.is_empty() || !source.try_exists()? {
+                return Err(invalid("Choose a note or folder to delete."));
+            }
+            let trash = root.join(".lanote/trash");
+            no_link(&root.join(".lanote"))?;
+            no_link(&trash)?;
+            fs::create_dir_all(&trash)?;
+            let time = std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis());
+            let name = source
+                .file_name()
+                .ok_or_else(|| invalid("Missing filename."))?;
+            // A folder per deletion keeps the original name and never collides.
+            let slot = trash.join(format!("{time}-{}", Uuid::new_v4()));
+            fs::create_dir(&slot)?;
+            fs::rename(&source, slot.join(name))?;
         }
         Action::Move { path, directory } => {
             let source = note(root, &path)?;
@@ -346,6 +443,23 @@ impl Registry {
             return Err(invalid("Choose a separate folder outside existing vaults."));
         }
         Ok(())
+    }
+    fn join(&mut self, id: Uuid, name: &str) -> Result<()> {
+        leaf(name)?;
+        if self.get(id).is_ok() {
+            return Err(invalid("This device already has that vault."));
+        }
+        fs::create_dir_all(&self.directory)?;
+        let path = self.directory.canonicalize()?.join(name);
+        self.check_root(&path)?;
+        if path.try_exists()? {
+            return Err(invalid(
+                "A folder with that name already exists. Rename it, or open it as a vault instead.",
+            ));
+        }
+        fs::create_dir_all(path.join(".lanote"))?;
+        write_json(&metadata(&path)?, &json!({"id":id}))?;
+        self.register(path)
     }
     fn register(&mut self, path: PathBuf) -> Result<()> {
         if !path.is_dir() {
@@ -444,6 +558,16 @@ fn run(app: &tauri::AppHandle, selected: Option<&Path>, request: Request) -> Res
             r.last = Some(id);
             r.vaults.sort_by_key(|v| v.id != id);
         }
+        Request::Join { id, name } => r.join(id, &name)?,
+        Request::State { id, key, data } => {
+            r.get(id)?;
+            return state(
+                &app.path().app_data_dir().map_err(io::Error::other)?,
+                id,
+                &key,
+                data,
+            );
+        }
         Request::RenameVault { id, name } => {
             leaf(&name)?;
             let v = r.get(id)?;
@@ -463,6 +587,16 @@ fn run(app: &tauri::AppHandle, selected: Option<&Path>, request: Request) -> Res
     }
     write_json(&registry, &r)?;
     Ok(json!(r))
+}
+
+/// The folder of a registered vault, for the file watcher.
+#[cfg(desktop)]
+pub fn location(app: &tauri::AppHandle, id: Uuid) -> Result<PathBuf> {
+    let data = app.path().app_data_dir().map_err(io::Error::other)?;
+    let r: Registry = serde_json::from_slice(&fs::read(data.join("vaults.json"))?)?;
+    let v = r.get(id)?;
+    v.verify()?;
+    Ok(v.path.clone())
 }
 
 #[tauri::command]
@@ -702,6 +836,68 @@ mod tests {
             "# First\r\n"
         );
         assert_eq!(fs::read_to_string(root.join("Idea.md")).unwrap(), "second");
+    }
+    #[test]
+    fn changes_from_other_devices_stay_inside_the_vault() {
+        let (tmp, mut r) = setup();
+        let id = Uuid::new_v4();
+        r.join(id, "Notes").unwrap();
+        assert!(r.join(id, "Again").is_err());
+        assert!(r.join(Uuid::new_v4(), "Notes").is_err());
+        assert!(r.join(Uuid::new_v4(), "../Out").is_err());
+        let root = tmp.0.join("Notes");
+        assert_eq!(identity(&root).unwrap(), id);
+        let place = |path: &str| {
+            files(
+                &root,
+                Action::Place {
+                    path: path.into(),
+                    content: "text".into(),
+                },
+            )
+        };
+        let relocate = |from: &str, to: &str| {
+            files(
+                &root,
+                Action::Relocate {
+                    from: from.into(),
+                    to: to.into(),
+                },
+            )
+        };
+        place("A/B/One.md").unwrap();
+        assert!(place("A/B/One.md").is_err());
+        for bad in ["../x.md", "/x.md", ".lanote/x.md", "A/x.txt"] {
+            assert!(place(bad).is_err(), "{bad}");
+            assert!(relocate("A/B/One.md", bad).is_err(), "{bad}");
+        }
+        place("A/Two.md").unwrap();
+        relocate("A/B/One.md", "C/One.md").unwrap();
+        assert!(!root.join("A/B").exists());
+        assert!(root.join("A/Two.md").exists());
+        for path in ["C/One.md", "A"] {
+            files(&root, Action::Trash { path: path.into() }).unwrap();
+        }
+        assert!(files(&root, Action::Trash { path: "".into() }).is_err());
+        assert_eq!(fs::read_dir(root.join(".lanote/trash")).unwrap().count(), 2);
+        assert_eq!(
+            files(&root, Action::Tree)
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+    #[test]
+    fn sync_state_round_trips_and_rejects_other_keys() {
+        let (tmp, _) = setup();
+        let id = Uuid::new_v4();
+        let note = Uuid::new_v4().to_string();
+        assert_eq!(state(&tmp.0, id, &note, None).unwrap(), Value::Null);
+        state(&tmp.0, id, &note, Some("AAEC".into())).unwrap();
+        assert_eq!(state(&tmp.0, id, &note, None).unwrap(), "AAEC");
+        assert!(state(&tmp.0, id, "../../vaults", Some("AAEC".into())).is_err());
     }
     #[test]
     fn ipc_shape_matches_frontend() {

@@ -1,7 +1,7 @@
 /**
- * Editor colour palettes, each with a light and a dark variant. The app theme
- * picks the variant. They're applied as CSS variables (paletteVars), so
- * switching never touches CodeMirror.
+ * Colour palettes, each with a light and a dark variant. The theme setting
+ * picks the variant. They're applied as CSS variables, so switching never
+ * touches CodeMirror: paletteVars for the editor, appVars for everything else.
  */
 
 export type Colors = {
@@ -253,4 +253,81 @@ export function paletteVars(colors: Colors): Record<string, string> {
     vars[CHROME_VARS[key] ?? `--syn-${key}`] = value;
   }
   return vars;
+}
+
+const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+
+/** `amount` (0 to 1) of the way from one #rrggbb colour to another. */
+function mix(from: string, to: string, amount: number) {
+  const target = channels(to);
+  const mixed = channels(from).map((c, i) => Math.round(c + (target[i] - c) * amount));
+  return "#" + mixed.map((c) => c.toString(16).padStart(2, "0")).join("");
+}
+
+function luminance(hex: string) {
+  const [r, g, b] = channels(hex).map((c) => {
+    const s = c / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG contrast ratio, 1 to 21. */
+function contrast(a: string, b: string) {
+  const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (high + 0.05) / (low + 0.05);
+}
+
+/** The colour itself, or the nearest shade that's readable on all the backgrounds. */
+function readable(color: string, backgrounds: string[]) {
+  const end = luminance(backgrounds[0]) > 0.5 ? "#000000" : "#ffffff";
+  let shade = color;
+  for (let step = 1; step <= 20 && backgrounds.some((bg) => contrast(shade, bg) < 4.5); step++)
+    shade = mix(color, end, step / 20);
+  return shade;
+}
+
+/**
+ * The app's own variables (see App.css) for a palette: bars, panels, menus and
+ * dialogs. Empty for the default palette, which App.css already describes.
+ */
+export function appVars(id: PaletteId, dark: boolean): Record<string, string> {
+  if (id === "lanote") return {};
+  const c: Colors = PALETTES[id][dark ? "dark" : "light"];
+  const panel = c.codeBg;
+  const hover = mix(panel, c.fg, 0.08);
+  const selected = mix(panel, c.fg, 0.14);
+  const surfaces = [c.bg, panel, hover, selected];
+  const fg = readable(c.fg, surfaces);
+  const muted = readable(c.muted, [c.bg, panel, hover]);
+  const primary = readable(c.heading, [c.bg, panel]);
+  const border = mix(panel, c.fg, 0.16);
+  return {
+    "--background": c.bg,
+    "--foreground": fg,
+    "--card": panel,
+    "--card-foreground": fg,
+    "--popover": panel,
+    "--popover-foreground": fg,
+    "--primary": primary,
+    "--primary-foreground": c.bg,
+    "--secondary": hover,
+    "--secondary-foreground": fg,
+    "--muted": hover,
+    "--muted-foreground": muted,
+    "--accent": selected,
+    "--accent-foreground": fg,
+    "--destructive": readable(c.invalid, [c.bg, panel]),
+    "--border": border,
+    "--input": mix(panel, c.fg, 0.28),
+    "--ring": muted,
+    "--sidebar": panel,
+    "--sidebar-foreground": fg,
+    "--sidebar-primary": primary,
+    "--sidebar-primary-foreground": c.bg,
+    "--sidebar-accent": selected,
+    "--sidebar-accent-foreground": fg,
+    "--sidebar-border": border,
+    "--sidebar-ring": muted,
+  };
 }

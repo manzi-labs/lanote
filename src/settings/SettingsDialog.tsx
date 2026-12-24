@@ -6,18 +6,19 @@ import { Tabs } from "@base-ui/react/tabs";
 import {
   CaretLeftIcon,
   CaretRightIcon,
+  DevicesIcon,
   GearSixIcon,
   InfoIcon,
   PaletteIcon,
   RowsIcon,
   TextAaIcon,
-  UserCircleIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useIsDesktop } from "@/shell/useMediaQuery";
-import { AboutPage, AccountPage, AppearancePage, EditorSettingsPage, GeneralPage } from "./pages";
+import { AboutPage, AppearancePage, EditorSettingsPage, GeneralPage } from "./pages";
+import { DevicesPage } from "./DevicesPage";
 import { StatusBarPage } from "./StatusBarPage";
 import { type Settings, resetSettings } from "./settings";
 
@@ -54,6 +55,7 @@ const PAGES = [
     keys: [],
   },
   { id: "vaults", label: "Vaults", icon: FolderOpenIcon, Page: VaultsPage, keys: [] },
+  { id: "devices", label: "Devices", icon: DevicesIcon, Page: DevicesPage, keys: [] },
   {
     id: "appearance",
     label: "Appearance",
@@ -78,7 +80,6 @@ const PAGES = [
     Page: StatusBarPage,
     keys: ["statusBarLayout", "vimStatusLineSegments", "matchSidePanels", "widgetFloats"],
   },
-  { id: "account", label: "Account", icon: UserCircleIcon, Page: AccountPage, keys: [] },
   { id: "about", label: "About", icon: InfoIcon, Page: AboutPage, keys: [] },
 ] as const;
 

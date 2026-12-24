@@ -6,26 +6,30 @@ import { Editor } from "@/editor/Editor";
 import type { CursorInfo } from "@/editor/cursorInfo";
 import { ReadingView } from "@/editor/ReadingView";
 import { Toolbar } from "@/editor/Toolbar";
-import { ViewHeader } from "@/editor/ViewHeader";
+import { MobileHeader, type MobileNav, MobileViewItems, ViewHeader } from "@/editor/ViewHeader";
 import type { EditMode } from "@/editor/viewMode";
 import type { Note } from "@/notes/useNotes";
 import { useSettings } from "@/settings/settings";
+import { MobileDock } from "@/shell/MobileDock";
+import { useKeyboardClosed } from "@/shell/useKeyboardClosed";
 
 /** Per-note view settings. Each tab remembers its own. */
 type ViewPrefs = { editMode: EditMode; reading: boolean };
 
 type EditorPageProps = {
   note: Note | null;
-  onDocChange: (noteId: string, doc: string) => void;
   onNewNote: () => void;
   /** For the status bar. null while there's no cursor to show (reading view, no note). */
   onCursorChange: (cursor: CursorInfo | null) => void;
+  /** Set on mobile only. */
+  mobile?: MobileNav;
 };
 
-export function EditorPage({ note, onDocChange, onNewNote, onCursorChange }: EditorPageProps) {
+export function EditorPage({ note, onNewNote, onCursorChange, mobile }: EditorPageProps) {
   const [view, setView] = useState<EditorView | null>(null);
   const [prefs, setPrefs] = useState<Record<string, ViewPrefs>>({});
   const [editorFocused, setEditorFocused] = useState(false);
+  const [toolbarMenuOpen, setToolbarMenuOpen] = useState(false);
   const [cursor, setCursor] = useState<CursorInfo | null>(null);
 
   const noteId = note?.id ?? null;
@@ -70,26 +74,36 @@ export function EditorPage({ note, onDocChange, onNewNote, onCursorChange }: Edi
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleReading]);
 
+  // Closing the phone's keyboard leaves the editor focused. Blur it, so the
+  // formatting toolbar makes way for the dock again.
+  useKeyboardClosed(useCallback(() => view?.contentDOM.blur(), [view]));
+
+  const viewState = {
+    editMode,
+    reading,
+    onEditModeChange: (mode: EditMode) => updatePrefs({ editMode: mode }),
+    onToggleReading: toggleReading,
+  };
+  const toolbarVisible = (!!note && !reading && editorFocused) || toolbarMenuOpen;
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {note && (
-        <ViewHeader
-          title={note.title}
-          editMode={editMode}
-          reading={reading}
-          onEditModeChange={(mode) => updatePrefs({ editMode: mode })}
-          onToggleReading={toggleReading}
-        />
+      {mobile ? (
+        <MobileHeader title={note?.title} nav={mobile}>
+          {note && <MobileViewItems {...viewState} />}
+        </MobileHeader>
+      ) : (
+        note && <ViewHeader title={note.title} {...viewState} />
       )}
       <main className="relative flex min-h-0 flex-1 flex-col">
         <Editor
           noteId={noteId}
-          initialDoc={note?.doc ?? ""}
+          live={note?.live}
           editMode={editMode}
           hidden={!note || reading}
+          autoFocus={!mobile}
           onReady={setView}
           onFocusChange={setEditorFocused}
-          onDocChange={onDocChange}
           onCursorChange={setCursor}
         />
         {note && reading && <ReadingView markdown={note.doc} />}
@@ -102,7 +116,8 @@ export function EditorPage({ note, onDocChange, onNewNote, onCursorChange }: Edi
             </Button>
           </div>
         )}
-        <Toolbar view={view} active={!!note && !reading && editorFocused} />
+        <Toolbar view={view} visible={toolbarVisible} onMenuOpenChange={setToolbarMenuOpen} />
+        {mobile && <MobileDock hidden={toolbarVisible} />}
       </main>
     </div>
   );

@@ -1,8 +1,9 @@
 import { useLayoutEffect } from "react";
 import { useMediaQuery } from "@/shell/useMediaQuery";
-import { PALETTES, paletteVars } from "@/editor/palettes";
+import { appVars, PALETTES, paletteVars } from "@/editor/palettes";
 import { fontStack } from "./fonts";
 import { useSettings } from "./settings";
+import { colorSystemBars } from "./systemBars";
 
 /** Whether the app is dark right now: the theme setting, or the OS for "system". */
 export function useIsDark() {
@@ -32,11 +33,14 @@ export function useApplySettings() {
     root.style.setProperty("--editor-max-width", s.readableWidth ? "800px" : "none");
   }, [dark, uiFont, editorFont, s.uiSize, s.fontSize, s.lineHeight, s.readableWidth]);
 
-  // Editor palette, in the variant that matches the app theme
+  // The palette, in the light or dark variant
   useLayoutEffect(() => {
+    const { style } = document.documentElement;
     const colors = PALETTES[s.editorPalette][dark ? "dark" : "light"];
-    for (const [name, value] of Object.entries(paletteVars(colors))) {
-      document.documentElement.style.setProperty(name, value);
-    }
+    const vars = { ...paletteVars(colors), ...appVars(s.editorPalette, dark) };
+    for (const [name, value] of Object.entries(vars)) style.setProperty(name, value);
+    colorSystemBars(dark);
+    // The default palette sets no app colours, so don't leave the old ones behind
+    return () => Object.keys(vars).forEach((name) => style.removeProperty(name));
   }, [s.editorPalette, dark]);
 }

@@ -24,7 +24,9 @@ test("suggestions, preferences and folder-first sorting", () => {
 });
 test("inline creation, shared tabs, in-flight edits, rename and conflict recovery", async () => {
   const disk = new Map();
+  const data = new Map();
   const calls = [];
+  let blocked = false;
   const registry = { last: "v", vaults: [{ id: "v", path: "/notes" }], restore: true, reopen: true };
   let release;
   let started;
@@ -42,9 +44,16 @@ test("inline creation, shared tabs, in-flight edits, rename and conflict recover
     setTimeout,
     clearTimeout,
     __TAURI_INTERNALS__: {
+      transformCallback: () => 0,
       async invoke(command, { request }) {
-        assert.equal(command, "vault");
+        if (command === "sync_devices") return { name: "Test", devices: [] };
+        if (command !== "vault") return;
         const { op, action: a } = request;
+        if (op === "state") {
+          if (request.data === undefined) return data.get(request.key) ?? null;
+          data.set(request.key, request.data);
+          return;
+        }
         if (op === "list") return registry;
         if (op === "renameVault") {
           assert.equal(request.id, "v");
@@ -80,6 +89,7 @@ test("inline creation, shared tabs, in-flight edits, rename and conflict recover
             disk.delete(a.path);
             return;
           case "save":
+            if (blocked) throw Error("read-only");
             if (a.previous !== disk.get(a.path)) throw Error("conflict");
             if (!release) {
               started();
@@ -128,16 +138,24 @@ test("inline creation, shared tabs, in-flight edits, rename and conflict recover
   await flushNotes();
   assert.equal(s().tabs.length, 2);
   assert.ok(s().tabs.every((t) => t.path === "Two.md"));
-  disk.set("Two.md", "external");
-  a.updateDoc(id, "local");
+  // Edits made here and in another program at the same time are merged.
+  disk.set("Two.md", "second, external");
+  a.updateDoc(id, "local second");
+  await flushNotes();
+  assert.equal(s().tabs[0].doc, "local second, external");
+  assert.equal(disk.get("Two.md"), "local second, external");
+  // A file that can't be written keeps its tab and edits until the user decides.
+  blocked = true;
+  a.updateDoc(id, "unsaved");
   a.close(id);
-  await assert.rejects(flushNotes(), /conflict/);
+  await assert.rejects(flushNotes(), /read-only/);
   assert.equal(s().tabs.length, 2);
-  assert.equal(s().tabs[0].doc, "local");
-  assert.equal(disk.get("Two.md"), "external");
+  assert.equal(s().tabs[0].doc, "unsaved");
+  assert.match(s().tabs[0].failure, /read-only/);
+  blocked = false;
   a.reload("Two.md");
   await flushNotes();
-  assert.equal(s().tabs[0].doc, "external");
+  assert.equal(s().tabs[0].doc, "local second, external");
   a.importNotes("Work", [
     new File(["\uFEFF# Test\r\n"], "Draft.md"),
     new File(["duplicate"], "Draft.md"),

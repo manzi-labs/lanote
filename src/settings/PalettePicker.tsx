@@ -2,14 +2,15 @@ import type { CSSProperties } from "react";
 import { Toggle } from "@base-ui/react/toggle";
 import { ToggleGroup } from "@base-ui/react/toggle-group";
 import { PALETTES, type PaletteId, paletteVars } from "@/editor/palettes";
+import { cn } from "@/lib/utils";
 import { setSetting, useSettings } from "./settings";
 import { useIsDark } from "./useApplySettings";
 
 const IDS = Object.keys(PALETTES) as PaletteId[];
 
 /**
- * One preview card per palette, in the variant the app theme picks. A card
- * sets its palette's variables on itself, so the .syn-* classes inside use them.
+ * One preview card per palette, in the variant the mode picks. A
+ * sample sets its palette's variables on itself, so the .syn-* classes inside use them.
  */
 export function PalettePicker() {
   const { editorPalette } = useSettings();
@@ -19,17 +20,16 @@ export function PalettePicker() {
       <ToggleGroup
         value={[editorPalette]}
         onValueChange={(v) => v.length > 0 && setSetting("editorPalette", v[0] as PaletteId)}
-        aria-label="Editor colours"
+        aria-label="Colours"
         className="grid grid-cols-2 gap-2 sm:grid-cols-3"
       >
         {IDS.map((id) => (
           <Toggle
             key={id}
             value={id}
-            style={paletteVars(PALETTES[id][dark ? "dark" : "light"]) as CSSProperties}
             className="group flex flex-col overflow-hidden border text-left outline-none focus-visible:ring-2 focus-visible:ring-ring data-[pressed]:border-primary data-[pressed]:ring-2 data-[pressed]:ring-primary"
           >
-            <Sample />
+            <Sample id={id} dark={dark} />
             <span className="border-t bg-background px-2 py-1 text-xs text-muted-foreground group-data-[pressed]:text-foreground">
               {PALETTES[id].label}
             </span>
@@ -37,18 +37,24 @@ export function PalettePicker() {
         ))}
       </ToggleGroup>
       <p className="mt-2 text-xs text-muted-foreground">
-        Every palette has a light and a dark version. The app theme above decides which one you get.
+        Colours the whole app, notes included. Every palette has a light and a dark version, picked by the mode above.
       </p>
     </div>
   );
 }
 
-function Sample() {
+function Sample({ id, dark }: { id: PaletteId; dark: boolean }) {
   return (
     <pre
       aria-hidden
-      className="m-0 px-2 py-1.5 font-mono text-[11px] leading-snug"
-      style={{ background: "var(--editor-bg)", color: "var(--editor-fg)" }}
+      className={cn("m-0 px-2 py-1.5 font-mono text-[11px] leading-snug", id === "lanote" && "lanote-colors")}
+      style={
+        {
+          ...paletteVars(PALETTES[id][dark ? "dark" : "light"]),
+          background: "var(--editor-bg)",
+          color: "var(--editor-fg)",
+        } as CSSProperties
+      }
     >
       <span className="syn-heading"># Notes</span>
       {"\n"}

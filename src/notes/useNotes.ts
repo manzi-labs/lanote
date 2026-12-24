@@ -14,6 +14,12 @@ import {
   type Entry,
   type FileSettings,
 } from "./files.ts";
+import { VaultEngine } from "../sync/engine.ts";
+import { LiveNote } from "../sync/liveNote.ts";
+import { applyText, toLf } from "../sync/text.ts";
+import { fromBase64, toBase64 } from "lib0/buffer";
+import { announceVaults, cursorUser, publishStatus, sendTo, startDevices } from "../sync/devices.ts";
+import { setSyncStatus } from "../sync/syncStatus.ts";
 
 export type Vault = { id: string; path: string };
 type Registry = {
@@ -24,7 +30,17 @@ type Registry = {
   restore: boolean;
   mobile: boolean;
 };
-export type Note = { id: string; path: string; title: string; doc: string; saved: string; failure?: string };
+export type Note = {
+  id: string;
+  path: string;
+  title: string;
+  /** The text now, and as last saved. Both use \n line endings. */
+  doc: string;
+  saved: string;
+  failure?: string;
+  /** The Yjs document behind this tab. Tabs of the same file share it. */
+  live?: LiveNote;
+};
 type Draft = { dir: string; folder: boolean; original?: string; name: string; error?: string };
 type Model = {
   registry: Registry;
@@ -81,13 +97,77 @@ function run(task: () => Promise<void>) {
     await task();
   }).catch(() => {});
 }
-const makeNote = (path: string, doc: string): Note => ({
+const makeNote = (live: LiveNote): Note => ({
   id: crypto.randomUUID(),
-  path,
-  title: stem(path),
-  doc,
-  saved: doc,
+  path: live.path,
+  title: stem(live.path),
+  doc: live.value,
+  saved: live.saved,
+  live,
 });
+
+// One engine per vault. Vaults that aren't open sync too while a device is connected.
+const engines = new Map<string, VaultEngine>();
+const isOpen = (vault: string) => state.vault?.id === vault;
+const current = () => {
+  const engine = state.vault && engines.get(state.vault.id);
+  if (!engine) throw new Error("Open a vault first.");
+  return engine;
+};
+function createEngine(vault: string) {
+  const engine: VaultEngine = new VaultEngine(vault, {
+    file: (action) => file(action, vault),
+    loadState: async (key) => {
+      const data = await request<string | null>({ op: "state", id: vault, key });
+      return data ? fromBase64(data) : null;
+    },
+    storeState: (key, data) => request({ op: "state", id: vault, key, data: toBase64(data) }),
+    run: (task) => void enqueue(task).catch(() => {}),
+    changed: (note) => {
+      changeBuffer(note, { doc: note.value, saved: note.saved, failure: undefined });
+      schedule(note, engine);
+    },
+    replaced: (note, next) => {
+      if (isOpen(vault)) replaceTabs(engine, note, next);
+    },
+    moved: (from, to) => {
+      if (isOpen(vault)) relabel(from, to);
+    },
+    filesChanged: () => {
+      if (isOpen(vault))
+        run(async () => {
+          await readTree();
+        });
+    },
+    send: sendTo,
+    synced: publishStatus,
+    progress: (done, total) =>
+      setSyncStatus({ transfer: done < total ? { direction: "upload", done, total } : null }),
+    error: (error) => patch({ error }),
+  });
+  engine.user = cursorUser();
+  return engine;
+}
+/** Call from the queue. */
+async function ensureEngine(vault: string) {
+  let engine = engines.get(vault);
+  if (!engine) {
+    engine = createEngine(vault);
+    await engine.start();
+    engines.set(vault, engine);
+  }
+  return engine;
+}
+/** An engine for a vault that another device wants to sync, whether or not it's open here. */
+async function engineFor(vault: string) {
+  let engine: VaultEngine | undefined;
+  await enqueue(async () => {
+    const known = engines.get(vault);
+    engine = known ?? (await ensureEngine(vault));
+    if (!known) await engine.refresh(await file<Entry[]>({ kind: "tree" }, vault));
+  });
+  return engine!;
+}
 function workspace(id: string) {
   try {
     const raw = JSON.parse(localStorage.getItem("workspace:" + id) ?? "{}");
@@ -127,62 +207,100 @@ function activate(id: string) {
 async function open(path: string, duplicate = false) {
   let tab = state.tabs.find((t) => t.path === path);
   if (!tab) {
-    tab = makeNote(path, await file<string>({ kind: "read", path }));
+    if (!current().has(path)) await refresh();
+    tab = makeNote(await current().open(path));
     patch({ tabs: [...state.tabs, tab] });
   } else if (duplicate) {
-    // All views of a file use the same buffer.
+    // All views of a file use the same document.
+    if (tab.live) current().retain(tab.live);
     tab = { ...tab, id: crypto.randomUUID() };
     patch({ tabs: [...state.tabs, tab] });
   }
   activate(tab.id);
   patch({ dialog: undefined });
 }
+async function readTree() {
+  const entries = state.vault ? await file<Entry[]>({ kind: "tree" }) : [];
+  patch({ entries });
+  return entries;
+}
 async function refresh() {
-  if (state.vault) patch({ entries: await file<Entry[]>({ kind: "tree" }) });
+  if (state.vault) await current().refresh(await readTree());
 }
-function changeBuffer(path: string, values: Partial<Note>) {
-  patch({ tabs: state.tabs.map((t) => (t.path === path ? { ...t, ...values } : t)) });
+function changeBuffer(live: LiveNote, values: Partial<Note>) {
+  if (state.tabs.some((t) => t.live === live))
+    patch({ tabs: state.tabs.map((t) => (t.live === live ? { ...t, ...values } : t)) });
 }
-const timers = new Map<string, number>();
-function schedule(tab: Note) {
-  clearTimeout(timers.get(tab.path));
-  if (state.settings.auto && state.vault && tab.doc !== tab.saved) {
-    const vault = state.vault.id;
-    timers.set(
-      tab.path,
-      window.setTimeout(
-        () =>
-          run(async () => {
-            if (state.vault?.id === vault) await save(tab.path);
-          }),
-        state.settings.delay,
-      ),
-    );
-  }
+/** A note was deleted, or turned out to be the same as one from another device. */
+function replaceTabs(engine: VaultEngine, live: LiveNote, next: LiveNote | null) {
+  const affected = state.tabs.filter((t) => t.live === live);
+  if (!affected.length) return;
+  const active = state.tabs.findIndex((t) => t.id === state.activeId);
+  const tabs = state.tabs.flatMap((t) => {
+    if (t.live !== live) return [t];
+    engine.release(live);
+    if (!next) return [];
+    engine.retain(next);
+    return [makeNote(next)]; // a new tab ID makes the editor load the other document
+  });
+  const lost = !next && affected.some((t) => t.id === state.activeId);
+  patch({
+    tabs,
+    activeId: lost ? ((tabs[active] ?? tabs.at(-1))?.id ?? null) : next ? (tabs[active]?.id ?? null) : state.activeId,
+    ...(next || removing.has(live.path) ? {} : { error: live.path + " was deleted outside this window." }),
+  });
+  remember();
 }
-async function save(path: string) {
-  clearTimeout(timers.get(path));
-  timers.delete(path);
-  const tab = state.tabs.find((t) => t.path === path);
-  if (!tab || tab.doc === tab.saved || !state.vault) return;
+/** Paths being deleted from this window. */
+const removing = new Set<string>();
+
+const timers = new Map<LiveNote, ReturnType<typeof setTimeout>>();
+function schedule(live: LiveNote, engine: VaultEngine) {
+  clearTimeout(timers.get(live));
+  timers.delete(live);
+  if (!live.dirty && !live.unstored) return;
+  // With autosave off, keep open notes' edits in the app data, so a crash can't lose them.
+  const inTab = isOpen(engine.vault) && live.pins > 0;
+  const write = !inTab || state.settings.auto;
+  timers.set(
+    live,
+    setTimeout(
+      () => {
+        timers.delete(live);
+        void enqueue(() => (write ? save(live, engine) : engine.store(live))).catch(() => {});
+      },
+      inTab ? state.settings.delay : 500,
+    ),
+  );
+}
+async function save(live: LiveNote, engine: VaultEngine) {
+  clearTimeout(timers.get(live));
+  timers.delete(live);
+  const wrote = live.dirty;
   try {
-    const content = tab.saved.includes("\r\n") ? tab.doc.replace(/\r?\n/g, "\r\n") : tab.doc;
-    await file({ kind: "save", path, previous: tab.saved, content });
-    changeBuffer(path, {
-      saved: content,
-      failure: undefined,
-      ...(state.tabs.find((t) => t.path === path)?.doc === tab.doc ? { doc: content } : {}),
-    });
-    const current = state.tabs.find((t) => t.path === path);
-    if (current && current.saved !== current.doc) schedule(current);
-    patch({ entries: state.entries.map((e) => (e.path === path ? { ...e, modified: Date.now() } : e)) });
+    await engine.save(live);
   } catch (e) {
-    changeBuffer(path, { failure: String(e) });
-    throw new Error(path + " — " + String(e));
+    changeBuffer(live, { failure: String(e) });
+    throw new Error(live.path + " — " + String(e));
   }
+  changeBuffer(live, { doc: live.value, saved: live.saved, failure: undefined });
+  if (live.dirty) schedule(live, engine);
+  if (wrote && isOpen(engine.vault))
+    patch({
+      entries: state.entries.map((e) => (e.path === live.path ? { ...e, modified: Date.now() } : e)),
+    });
 }
 async function flush() {
-  for (const path of new Set(state.tabs.map((t) => t.path))) await save(path);
+  for (const engine of engines.values()) {
+    try {
+      for (const live of engine.loaded()) if (live.dirty || live.unstored) await save(live, engine);
+      await engine.flush();
+    } catch (error) {
+      // A problem in another vault must not block this one.
+      if (isOpen(engine.vault)) throw error;
+      console.error(error);
+    }
+  }
   checkClean();
 }
 function checkClean() {
@@ -203,7 +321,11 @@ async function switchTo(r: Registry, id: string | null) {
     dialog: undefined,
     error: undefined,
   };
+  const opened: LiveNote[] = [];
   if (vault) {
+    const engine = await ensureEngine(vault.id);
+    await engine.refresh(await file<Entry[]>({ kind: "tree" }, vault.id));
+    // Read again: other devices' changes may have been applied just now.
     const entries = await file<Entry[]>({ kind: "tree" }, vault.id);
     const settings = parseSettings(await file({ kind: "settings" }, vault.id));
     const layout = workspace(vault.id);
@@ -212,38 +334,71 @@ async function switchTo(r: Registry, id: string | null) {
       for (const path of layout.paths) {
         if (entries.some((e) => !e.folder && e.path === path)) {
           try {
-            tabs.push(makeNote(path, await file<string>({ kind: "read", path }, vault.id)));
+            const live = await engine.open(path);
+            opened.push(live);
+            tabs.push(makeNote(live));
           } catch (e) {
             next.error = String(e);
           }
         }
       }
-    const current = tabs.find((t) => t.path === layout.active) ?? tabs[0];
+    const active = tabs.find((t) => t.path === layout.active) ?? tabs[0];
     const expanded = settings.remember ? layout.expanded : [];
-    if (settings.reveal && current) expanded.push(...ancestors(current.path));
+    if (settings.reveal && active) expanded.push(...ancestors(active.path));
     Object.assign(next, {
       entries,
       settings,
       tabs,
-      activeId: current?.id ?? null,
+      activeId: active?.id ?? null,
       expanded: [...new Set(expanded)],
     });
   }
-  checkClean();
+  const previous = state.vault && engines.get(state.vault.id);
+  try {
+    checkClean();
+  } catch (error) {
+    for (const live of opened) if (vault) engines.get(vault.id)?.release(live);
+    throw error;
+  }
+  for (const tab of state.tabs) if (tab.live) previous?.release(tab.live);
   patch(next);
+  announceVaults();
+  if (!r.mobile)
+    await invoke("watch", { id: vault?.id ?? null }).catch((error) =>
+      // Not fatal: files are also checked when the window gains focus.
+      console.warn("Not watching for outside changes:", error),
+    );
+}
+/** The browser preview has no files, just documents in memory. */
+function previewNote(path: string, doc: string) {
+  const live = new LiveNote(crypto.randomUUID(), path);
+  live.seed(doc, "disk");
+  live.saved = doc;
+  live.doc.on("update", () => {
+    live.saved = live.value;
+    changeBuffer(live, { doc: live.value, saved: live.value });
+  });
+  return makeNote(live);
 }
 let started = false;
 export function start() {
   if (started) return;
   started = true;
   if (!native) {
-    const tab = makeNote(
+    const tab = previewNote(
       "Preview.md",
       "# Lanote\n\nBrowser preview • Open the desktop app to use local vaults.",
     );
     patch({ tabs: [tab], activeId: tab.id, ready: true });
     return;
   }
+  startDevices({
+    vaults: () => state.registry.vaults.map((v) => ({ id: v.id, name: basename(v.path) })),
+    engine: engineFor,
+    engines: () => [...engines.values()],
+    run: (task) => void enqueue(task).catch(() => {}),
+    error: (error) => patch({ error }),
+  });
   run(async () => {
     try {
       const r = await registry("list");
@@ -257,7 +412,7 @@ export function start() {
 
 function begin(folder = false, explicit?: string, original?: string) {
   if (!native) {
-    const tab = makeNote("Untitled.md", "");
+    const tab = previewNote("Untitled.md", "");
     patch({ tabs: [...state.tabs, tab], activeId: tab.id });
     return;
   }
@@ -287,18 +442,22 @@ async function configure(settings: FileSettings) {
   await file({ kind: "configure", settings });
   patch({ settings });
   remember();
-  for (const t of state.tabs) schedule(t);
+  for (const t of state.tabs) if (t.live) schedule(t.live, current());
 }
-async function remapPaths(original: string, path: string) {
+function relabel(original: string, path: string) {
   const move = (p: string) => remap(p, original, path);
   patch({
-    draft: undefined,
     tabs: state.tabs.map((t) => ({ ...t, path: move(t.path), title: stem(move(t.path)) })),
     entries: state.entries.map((e) => ({ ...e, path: move(e.path) })),
     expanded: state.expanded.map(move),
   });
   remember();
-  for (const t of state.tabs) schedule(t);
+}
+async function remapPaths(original: string, path: string) {
+  const move = (p: string) => remap(p, original, path);
+  await current().moved(original, path);
+  patch({ draft: undefined });
+  relabel(original, path);
   if (move(state.settings.folder) !== state.settings.folder)
     await configure({ ...state.settings, folder: move(state.settings.folder) });
 }
@@ -329,12 +488,28 @@ async function moveNote(path: string, directory: string) {
   if (parent(path) === directory) return;
   const target = join(directory, basename(path));
   if (state.tabs.some((t) => t.path === target)) throw new Error("A note at that path is already open.");
-  await save(path);
+  const live = state.tabs.find((t) => t.path === path)?.live;
+  if (live) await save(live, current());
   await file({ kind: "move", path, directory });
   await remapPaths(path, target);
   expand(directory);
   await refresh();
   patch({ error: undefined });
+}
+
+/** Move a note or folder to the vault's trash, here and on other devices. */
+async function removePath(path: string) {
+  const inside = state.tabs.filter((t) => t.path === path || t.path.startsWith(path + "/"));
+  for (const t of inside) {
+    if (t.live) await save(t.live, current());
+    removing.add(t.path);
+  }
+  try {
+    await file({ kind: "trash", path });
+    await refresh();
+  } finally {
+    for (const t of inside) removing.delete(t.path);
+  }
 }
 
 async function commit(d: Draft, value: string) {
@@ -399,41 +574,37 @@ export const actions = {
       }
     });
   },
+  remove: (path: string) => run(() => removePath(path)),
   open: (path: string, duplicate = false) => run(() => open(path, duplicate)),
   refresh: () => run(refresh),
   save: () => {
     const tab = state.tabs.find((t) => t.id === state.activeId);
-    if (tab) run(() => save(tab.path));
+    const live = tab?.live;
+    if (live && native) run(() => save(live, current()));
   },
+  /** Drop unsaved edits and take the file's version. */
   reload: (path: string) =>
     run(async () => {
-      const previous = state.tabs.find((t) => t.path === path)?.doc;
-      const disk = await file<string>({ kind: "read", path });
-      if (previous !== state.tabs.find((t) => t.path === path)?.doc)
-        throw new Error("File edited while reloading.");
-      const active = state.tabs.find((t) => t.id === state.activeId);
-      const tabs = state.tabs.map((t) => (t.path === path ? makeNote(path, disk) : t));
-      patch({ tabs, activeId: active ? tabs[state.tabs.indexOf(active)].id : null, error: undefined });
+      const live = state.tabs.find((t) => t.path === path)?.live;
+      if (!live) return;
+      await current().reload(live);
+      changeBuffer(live, { doc: live.value, saved: live.saved, failure: undefined });
+      patch({ error: undefined });
     }),
   updateDoc: (id: string, doc: string) => {
-    const tab = state.tabs.find((t) => t.id === id);
-    if (!tab) return;
-    if (!native) {
-      patch({ tabs: state.tabs.map((t) => (t.id === id ? { ...t, doc, saved: doc } : t)) });
-      return;
-    }
-    changeBuffer(tab.path, { doc, failure: undefined });
-    schedule({ ...tab, doc });
+    const live = state.tabs.find((t) => t.id === id)?.live;
+    if (live) applyText(live.text, toLf(doc), "edit");
   },
   close: (id: string) =>
     run(async () => {
       const index = state.tabs.findIndex((t) => t.id === id);
       if (index < 0) return;
-      const path = state.tabs[index].path;
-      await save(path);
+      const live = state.tabs[index].live;
+      if (live && native) await save(live, current());
       const tab = state.tabs.find((t) => t.id === id);
       if (tab && tab.saved !== tab.doc) throw new Error("Still editing. Retry close.");
       const tabs = state.tabs.filter((t) => t.id !== id);
+      if (live && native) current().release(live);
       patch({
         tabs,
         activeId: id === state.activeId ? ((tabs[index] ?? tabs[index - 1])?.id ?? null) : state.activeId,
@@ -460,6 +631,7 @@ export const actions = {
     enqueue(async () => {
       await flush();
       const r = await registry("renameVault", { id, name });
+      announceVaults();
       patch({ registry: r, vault: r.vaults.find((v) => v.id === state.vault?.id), error: undefined });
     }),
   manage: (
@@ -469,6 +641,14 @@ export const actions = {
     run(async () => {
       await flush();
       const r = await registry(op, values);
+      patch({ registry: r });
+      await switchTo(r, r.last);
+    }),
+  /** Make a local folder for another device's vault. Its notes arrive over the connection. */
+  join: (id: string, name: string) =>
+    enqueue(async () => {
+      await flush();
+      const r = await registry("join", { id, name });
       patch({ registry: r });
       await switchTo(r, r.last);
     }),
